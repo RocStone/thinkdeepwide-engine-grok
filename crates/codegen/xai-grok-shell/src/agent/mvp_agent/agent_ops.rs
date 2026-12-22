@@ -4011,6 +4011,7 @@ impl MvpAgent {
             mcp_meta_config_map,
             persistence,
             mut chat_history,
+            referenced_prefix_len,
             rewind_points_file_path,
             initial_total_tokens,
             origin_client: _origin_client,
@@ -4114,7 +4115,11 @@ impl MvpAgent {
             );
             std::sync::Arc::new(TerminalRunner::new(notifier, session_info.id.clone()))
         };
-        let startup_hints = startup_hints_from_meta(session_meta, init.meta.as_ref());
+        let mut startup_hints = startup_hints_from_meta(session_meta, init.meta.as_ref());
+        if let Some(prefix_len) = referenced_prefix_len {
+            startup_hints.inherited_prefix_len = Some(prefix_len);
+            startup_hints.preserve_inherited_system = true;
+        }
         let hunk_plan = plan_hunk_tracking(
             init
                 .client_capabilities

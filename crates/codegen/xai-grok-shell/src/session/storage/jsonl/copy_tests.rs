@@ -1824,6 +1824,50 @@ async fn reference_backed_fork_keeps_same_cwd_and_does_not_copy_ancestor_bytes()
         .collect();
     assert_eq!(texts, vec!["root-a", "root-b"]);
     assert!(!texts.iter().any(|text| text == "root-c"));
+    let mut snapshot = loaded.chat_history;
+    snapshot.push(chat_user("child-only", 2));
+    adapter
+        .replace_chat_history(&child_info, &snapshot)
+        .await
+        .unwrap();
+    let child_raw = std::fs::read_to_string(adapter.chat_file(&child_info)).unwrap();
+    assert!(!child_raw.contains("root-a"));
+    assert!(!child_raw.contains("root-b"));
+    assert!(child_raw.contains("child-only"));
+    let reopened = adapter.load_session(&child_info).await.unwrap();
+    assert_eq!(
+        reopened
+            .chat_history
+            .iter()
+            .map(|item| item.text_content())
+            .collect::<Vec<_>>(),
+        vec!["root-a", "root-b", "child-only"]
+    );
+    adapter
+        .replace_chat_history(&child_info, &[chat_user("changed", 0)])
+        .await
+        .unwrap();
+    let detached = adapter.load_session(&child_info).await.unwrap();
+    assert!(detached.summary.history_base.is_none());
+    assert!(detached.summary.inherited_prefix_len.is_none());
+    assert_eq!(
+        detached.summary.cache_session_id.as_deref(),
+        Some("root-session")
+    );
+    assert_eq!(
+        detached
+            .chat_history
+            .iter()
+            .map(|item| item.text_content())
+            .collect::<Vec<_>>(),
+        vec!["changed"]
+    );
+    assert!(
+        !adapter
+            .session_dir(&child_info)
+            .join("chat_history.rebase.json")
+            .exists()
+    );
 }
 
 #[tokio::test]
@@ -1895,4 +1939,85 @@ async fn reference_backed_nested_fork_walks_lineage_without_copying() {
         .map(|item| item.text_content())
         .collect();
     assert_eq!(texts, vec!["root", "mid"]);
+}
+
+#[tokio::test]
+async fn reference_backed_snapshot_rebase_recovers_before_and_after_history_commit() {
+    let temp_dir = TempDir::new().unwrap();
+    let adapter = JsonlStorageAdapter::with_root(temp_dir.path().to_path_buf());
+    let source = Info {
+        id: acp::SessionId::new("root-rebase"),
+        cwd: "/shared/workspace".to_string(),
+    };
+    adapter
+        .init_session(&source, default_model_id())
+        .await
+        .unwrap();
+    adapter
+        .append_chat_message(&source, &chat_user("ancestor", 0))
+        .await
+        .unwrap();
+    for history_committed in [false, true] {
+        let child = Info {
+            id: acp::SessionId::new(format!("child-rebase-{history_committed}")),
+            cwd: source.cwd.clone(),
+        };
+        adapter
+            .copy_session_data(
+                &source,
+                &child,
+                CopySessionOptions {
+                    reference_backed: true,
+                    parent_session_id: Some(source.id.to_string()),
+                    target_prompt_index: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let rewritten = vec![chat_user("compacted-local-history", 0)];
+        let journal = adapter.session_dir(&child).join("chat_history.rebase.json");
+        std::fs::write(&journal, serde_json::to_vec(&rewritten).unwrap()).unwrap();
+        if history_committed {
+            crate::session::storage::write_jsonl_atomic(&adapter.chat_file(&child), &rewritten)
+                .unwrap();
+        }
+        let recovered = adapter.load_session(&child).await.unwrap();
+        assert!(recovered.summary.history_base.is_none());
+        assert!(recovered.summary.inherited_prefix_len.is_none());
+        assert_eq!(
+            recovered
+                .chat_history
+                .iter()
+                .map(|item| item.text_content())
+                .collect::<Vec<_>>(),
+            vec!["compacted-local-history"]
+        );
+        assert!(!journal.exists());
+        adapter
+            .append_chat_message(&child, &chat_user("later-append", 1))
+            .await
+            .unwrap();
+        std::fs::write(&journal, serde_json::to_vec(&rewritten).unwrap()).unwrap();
+        let recovered = adapter.load_session(&child).await.unwrap();
+        assert_eq!(
+            recovered
+                .chat_history
+                .iter()
+                .map(|item| item.text_content())
+                .collect::<Vec<_>>(),
+            vec!["compacted-local-history", "later-append"]
+        );
+        assert!(!journal.exists());
+        let first = chat_user("concurrent-first", 2);
+        let second = chat_user("concurrent-second", 3);
+        let (first_result, second_result) = tokio::join!(
+            adapter.append_chat_message(&child, &first),
+            adapter.append_chat_message(&child, &second),
+        );
+        first_result.unwrap();
+        second_result.unwrap();
+        let concurrent = adapter.load_session(&child).await.unwrap();
+        assert_eq!(concurrent.chat_history.len(), 4);
+    }
 }

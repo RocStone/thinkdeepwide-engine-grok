@@ -80,7 +80,10 @@ impl SessionActor {
         self.invalidate_model_auth_memo();
         self.signals_handle()
             .record_model_usage(&sampling_config.model);
-        if apply_prompt_override && !skip_prompt_rewrite {
+        if apply_prompt_override
+            && !skip_prompt_rewrite
+            && !self.startup_hints.preserve_inherited_system
+        {
             let mut conversation = self.chat_state_handle.get_conversation().await;
             for item in conversation.iter_mut() {
                 if let ConversationItem::System(sys) = item {

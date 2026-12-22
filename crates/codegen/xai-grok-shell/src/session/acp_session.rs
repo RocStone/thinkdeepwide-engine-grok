@@ -1238,7 +1238,9 @@ impl SessionActor {
             .join(crate::session::storage::SUMMARY_FILE);
         std::fs::read(&summary_path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<crate::session::persistence::Summary>(&bytes).ok())
+            .and_then(|bytes| {
+                serde_json::from_slice::<crate::session::persistence::Summary>(&bytes).ok()
+            })
             .and_then(|summary| summary.cache_session_id)
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| self.session_id_string())
@@ -1454,10 +1456,10 @@ const SYSTEM_PROMPT_FILENAME: &str = "system_prompt.txt";
 /// Callers use this for a *synchronous* on-disk snapshot at spawn / initialize / agent-rebuild.
 /// `chat_state_handle.replace_conversation` persists the same content, but only after two async actor hops.
 /// So a reload that races the first prompt could otherwise read the bare pre-enrichment template.
-/// A distinct temp suffix (`.sync.tmp`) avoids clobbering the persistence actor's own `chat_history.jsonl.tmp`.
-/// Whichever atomic `rename` lands last wins and the content is identical, so the two writers can never produce a torn file.
+/// Both writers use the storage adapter's summary lock and reference-aware snapshot path.
+/// Unchanged inherited history remains a reference; an intentional prefix rewrite uses a recoverable rebase journal.
 fn persist_chat_history_jsonl_sync(session_info: &SessionInfo, conversation: &[ConversationItem]) {
-    let dir = match crate::session::persistence::ensure_owner_only_session_dir(session_info) {
+    let _dir = match crate::session::persistence::ensure_owner_only_session_dir(session_info) {
         Ok(dir) => dir,
         Err(e) => {
             tracing::warn!(session_id = %session_info.id.0, ?e,
@@ -1465,24 +1467,10 @@ fn persist_chat_history_jsonl_sync(session_info: &SessionInfo, conversation: &[C
             return;
         }
     };
-    let final_path = dir.join("chat_history.jsonl");
-    let tmp_path = dir.join("chat_history.jsonl.sync.tmp");
-    let result = (|| -> std::io::Result<()> {
-        use std::io::Write;
-        let mut buf = Vec::new();
-        for item in conversation {
-            serde_json::to_writer(&mut buf, item)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-            buf.push(b'\n');
-        }
-        std::fs::File::create(&tmp_path)?.write_all(&buf)?;
-        std::fs::rename(&tmp_path, &final_path)?;
-        Ok(())
-    })();
-    if let Err(e) = result {
+    let storage = crate::session::storage::JsonlStorageAdapter::new();
+    if let Err(e) = storage.write_history_snapshot_sync(session_info, conversation) {
         tracing::warn!(session_id = %session_info.id.0, ?e,
             "persist_chat_history_jsonl_sync: failed to persist chat_history.jsonl");
-        let _ = std::fs::remove_file(&tmp_path);
     }
 }
 /// Persist the exact rendered system prompt to `{session_dir}/system_prompt.txt`.

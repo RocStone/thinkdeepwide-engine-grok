@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use xai_chat_state::StrictAppendAck;
 use xai_grok_workspace::session::file_state::RewindPoint;
 mod copy;
+mod history_snapshot;
 #[derive(Clone)]
 enum SessionDirMode {
     FromRoot(PathBuf),
@@ -481,7 +482,15 @@ impl JsonlStorageAdapter {
                     "working-directory switch item must carry a nonzero generation",
                 ))
             })?;
+        let adapter = self.clone();
+        let snapshot_info = info.clone();
         let disposition = tokio::task::spawn_blocking(move || {
+            let _lock = adapter
+                .lock_history_snapshot(&snapshot_info)
+                .map_err(super::AppendCwdSwitchError::NotCommitted)?;
+            adapter
+                .recover_history_snapshot_locked(&snapshot_info)
+                .map_err(super::AppendCwdSwitchError::NotCommitted)?;
             Self::append_cwd_switch_line_sync_with(
                 &path,
                 line,
@@ -767,6 +776,11 @@ impl JsonlStorageAdapter {
         super::write_bytes_atomic(&summary_path, &bytes)
     }
     fn read_summary_sync(&self, info: &Info) -> io::Result<Summary> {
+        let _lock = self.lock_history_snapshot(info)?;
+        self.recover_history_snapshot_locked(info)?;
+        self.read_summary_raw_sync(info)
+    }
+    fn read_summary_raw_sync(&self, info: &Info) -> io::Result<Summary> {
         let path = self.summary_file(info);
         let bytes = std::fs::read(&path)?;
         if bytes.is_empty() {
@@ -972,8 +986,14 @@ impl JsonlStorageAdapter {
             ));
         }
         stack.push(session_id);
-        let summary = self.read_summary_sync(info)?;
-        let local = self.read_chat_history_sync(self.chat_file(info), summary.chat_format_version)?;
+        let (summary, local) = {
+            let _lock = self.lock_history_snapshot(info)?;
+            self.recover_history_snapshot_locked(info)?;
+            let summary = self.read_summary_raw_sync(info)?;
+            let local =
+                self.read_chat_history_sync(self.chat_file(info), summary.chat_format_version)?;
+            (summary, local)
+        };
         let Some(base) = summary.history_base.as_ref() else {
             stack.pop();
             return Ok(local);
@@ -1340,9 +1360,23 @@ impl StorageAdapter for JsonlStorageAdapter {
         info: &Info,
         message: &ConversationItem,
     ) -> Result<(), super::AppendChatError> {
-        self.append_jsonl(self.chat_file(info), message)
-            .await
-            .map_err(super::AppendChatError::NotCommitted)?;
+        let mut line = serde_json::to_vec(message)
+            .map_err(|error| super::AppendChatError::NotCommitted(io::Error::other(error)))?;
+        line.push(b'\n');
+        let adapter = self.clone();
+        let snapshot_info = info.clone();
+        tokio::task::spawn_blocking(move || {
+            let _lock = adapter.lock_history_snapshot(&snapshot_info)?;
+            adapter.recover_history_snapshot_locked(&snapshot_info)?;
+            Self::append_jsonl_line_sync(
+                &adapter.chat_file(&snapshot_info),
+                line,
+                AppendDurability::Buffered,
+            )
+        })
+        .await
+        .map_err(|error| super::AppendChatError::NotCommitted(io::Error::other(error)))?
+        .map_err(super::AppendChatError::NotCommitted)?;
         self.apply_summary_patch(
             info,
             super::summary_write::SummaryPatch {
@@ -1779,23 +1813,12 @@ impl StorageAdapter for JsonlStorageAdapter {
         info: &Info,
         messages: &[ConversationItem],
     ) -> io::Result<()> {
-        self.write_jsonl(self.chat_file(info), messages).await?;
-        let new_count = messages.len();
-        let cwd_switch_bookkeeping_generation = messages
-            .iter()
-            .filter_map(ConversationItem::working_directory_switch_generation)
-            .max()
-            .unwrap_or(0);
-        self.apply_summary_patch(
-            info,
-            super::summary_write::SummaryPatch {
-                chat_messages: Some(super::summary_write::CounterOp::Set(new_count)),
-                chat_format_version: Some(CHAT_FORMAT_VERSION),
-                cwd_switch_bookkeeping_generation: Some(cwd_switch_bookkeeping_generation),
-                ..Default::default()
-            },
-        )
-        .await
+        let adapter = self.clone();
+        let info = info.clone();
+        let messages = messages.to_vec();
+        tokio::task::spawn_blocking(move || adapter.write_history_snapshot_sync(&info, &messages))
+            .await
+            .map_err(io::Error::other)?
     }
     async fn copy_session_data(
         &self,

@@ -528,6 +528,7 @@ impl MvpAgent {
                     mcp_meta_config_map,
                     persistence,
                     chat_history,
+                    referenced_prefix_len: None,
                     rewind_points_file_path: None,
                     initial_total_tokens: 0,
                     origin_client: origin_client.clone(),
@@ -991,6 +992,11 @@ impl MvpAgent {
                     mcp_meta_config_map,
                     persistence,
                     chat_history,
+                    referenced_prefix_len: if summary.history_base.is_some() {
+                        Some(summary.inherited_prefix_len.ok_or_else(|| acp::Error::internal_error().data("Referenced session is missing its inherited prefix length"))?)
+                    } else {
+                        None
+                    },
                     rewind_points_file_path,
                     initial_total_tokens,
                     origin_client: origin_client.clone(),

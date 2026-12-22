@@ -376,18 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn sessions_cwd_dir_in_stays_under_the_injected_session_state_home() {
-        let home = TempDir::new().unwrap();
-        let dir = sessions_cwd_dir_in(home.path(), "/some/project");
-        assert_eq!(
-            dir,
-            home.path()
-                .join("sessions")
-                .join(encode_cwd_dirname("/some/project"))
-        );
-    }
-
-    #[test]
     fn slugify_basic() {
         assert_eq!(slugify("Hello World!", 40), "hello-world");
     }

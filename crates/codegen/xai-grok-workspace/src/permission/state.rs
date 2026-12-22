@@ -4,7 +4,7 @@ use crate::permission::types::EditPolicy;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use xai_grok_paths::AbsPathBuf;
-use xai_grok_tools::util::grok_home::grok_home;
+use xai_grok_tools::util::grok_home::{grok_home, sessions_root};
 
 const VALIDATED_MCP_SERVER_GRANTS_VERSION: i64 = 1;
 
@@ -413,7 +413,7 @@ pub(crate) async fn replace_state_on_disk(
 }
 
 pub async fn cleanup_stale_permission_state(max_age: std::time::Duration) {
-    let sessions_dir = grok_home().join("sessions");
+    let sessions_dir = sessions_root();
     let Ok(mut entries) = tokio::fs::read_dir(&sessions_dir).await else {
         return;
     };

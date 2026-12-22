@@ -1949,7 +1949,7 @@ impl MvpAgent {
         if let crate::session::storage::search::IndexDecision::On(index) = self
             .search_index()
         {
-            index.bootstrap_once(crate::util::grok_home::grok_home());
+            index.bootstrap_once(crate::util::grok_home::session_state_home());
         }
     }
     pub(crate) fn search_index(

@@ -33,7 +33,7 @@ use crate::session::storage::relocation::{RelocationError, RelocationView};
 use crate::session::storage::{JsonlStorageAdapter, StorageAdapter};
 use crate::session::visibility::ClassifiedSessionKind;
 use crate::tools::todo::TodoState;
-use crate::util::grok_home::grok_home;
+use crate::util::grok_home::session_state_home;
 use agent_client_protocol as acp;
 use xai_acp_lib::AcpAgentGatewaySender as GatewaySender;
 use xai_grok_sampling_types::ReasoningEffort;
@@ -338,6 +338,15 @@ pub use xai_grok_shared::session::session_dir;
 type RelocationResult<T> = crate::session::storage::relocation::Result<T>;
 type SummaryReader = fn(&Path) -> RelocationResult<Summary>;
 
+/// Root that contains `sessions/`. Honors `$GROK_SESSION_STATE_HOME`.
+fn session_store_home() -> PathBuf {
+    session_state_home()
+}
+
+fn sessions_root() -> PathBuf {
+    session_store_home().join("sessions")
+}
+
 fn storage_view(sessions_root: &Path) -> RelocationResult<RelocationView> {
     RelocationView::load_for_sessions_root(sessions_root)
 }
@@ -348,7 +357,7 @@ fn storage_view(sessions_root: &Path) -> RelocationResult<RelocationView> {
 /// A session is only "already local" if it lives under the **same** cwd as the current invocation.
 /// A session stored under a different cwd does NOT satisfy this check; the caller must still run the remote restore into the requested cwd.
 pub fn session_exists_for_cwd(session_id: &str, cwd: &str) -> bool {
-    let sessions_root = crate::util::grok_home::grok_home().join("sessions");
+    let sessions_root = sessions_root();
     session_exists_for_cwd_in_root(session_id, cwd, &sessions_root)
 }
 
@@ -379,7 +388,7 @@ fn session_exists_for_cwd_in_root(session_id: &str, cwd: &str, sessions_root: &P
 ///
 /// Returns `Some(local_child_id)` when at least one matching child is found.
 pub fn find_local_child_for_remote(remote_session_id: &str, cwd: &str) -> Option<String> {
-    let sessions_root = crate::util::grok_home::grok_home().join("sessions");
+    let sessions_root = sessions_root();
     find_local_child_for_remote_in_root(remote_session_id, cwd, &sessions_root)
 }
 
@@ -425,7 +434,7 @@ pub(crate) fn resolve_local_session_for_repo(
     session_id: &str,
     candidate_cwds: &[&str],
 ) -> Option<ResolvedLocalSession> {
-    let sessions_root = crate::util::grok_home::grok_home().join("sessions");
+    let sessions_root = sessions_root();
     resolve_local_session_for_repo_in_root(session_id, candidate_cwds, &sessions_root)
 }
 
@@ -520,10 +529,11 @@ fn find_local_child_for_remote_in_root(
 }
 
 /// Check if a session exists locally by session ID.
-/// Searches across ALL cwd directories under `~/.grok/sessions/`.
+/// Searches across ALL cwd directories under the session-state `sessions/`
+/// root.
 ///
 /// Use `session_exists_for_cwd` instead when the target cwd is known (e.g., the `-r` resume path) to avoid false-positive matches.
-/// Find a session by ID across **all** CWD directories under `~/.grok/sessions/`.
+/// Find a session by ID across **all** CWD directories under the session-state `sessions/` root.
 ///
 /// Unlike [`resolve_local_session`] which only checks a single CWD, this scans every encoded-CWD subdirectory.
 /// Returns the decoded CWD path that contains the session, or `None` if not found anywhere.
@@ -536,8 +546,7 @@ pub fn resolve_local_session_any_cwd(session_id: &str) -> Option<String> {
 }
 
 pub(crate) fn resolve_local_session_any_cwd_result(session_id: &str) -> io::Result<Option<String>> {
-    resolve_local_session_any_cwd_in_root(session_id, &grok_home().join("sessions"))
-        .map_err(io::Error::other)
+    resolve_local_session_any_cwd_in_root(session_id, &sessions_root()).map_err(io::Error::other)
 }
 
 fn resolve_local_session_any_cwd_in_root(
@@ -561,7 +570,7 @@ pub fn find_session_dir_by_id(session_id: &str) -> Option<PathBuf> {
 pub(crate) fn find_persisted_session_dir_by_id_result(
     session_id: &str,
 ) -> io::Result<Option<PathBuf>> {
-    find_persisted_session_dir_by_id_in_root_result(session_id, &grok_home().join("sessions"))
+    find_persisted_session_dir_by_id_in_root_result(session_id, &sessions_root())
 }
 
 pub(crate) fn find_persisted_session_dir_by_id_in_root_result(
@@ -574,7 +583,7 @@ pub(crate) fn find_persisted_session_dir_by_id_in_root_result(
 }
 
 pub(crate) fn find_any_session_dir_by_id_result(session_id: &str) -> io::Result<Option<PathBuf>> {
-    storage_view(&grok_home().join("sessions"))
+    storage_view(&sessions_root())
         .and_then(|view| view.find_any_session_dir(session_id))
         .map_err(io::Error::other)
 }
@@ -596,7 +605,7 @@ pub(crate) fn title_is_manual_in_dir(session_dir: &Path) -> bool {
 
 /// Find and read a session summary given only its ID (scans all CWD directories).
 pub(crate) fn find_summary_by_session_id(session_id: &str) -> Option<Summary> {
-    find_summary_by_session_id_in_root(session_id, &grok_home().join("sessions"))
+    find_summary_by_session_id_in_root(session_id, &sessions_root())
 }
 
 /// Inner implementation with injectable root for testing.
@@ -631,7 +640,7 @@ pub(crate) struct SessionKindIndex {
 
 impl SessionKindIndex {
     pub(crate) fn load() -> io::Result<Self> {
-        Self::load_in_root(&grok_home().join("sessions"))
+        Self::load_in_root(&sessions_root())
     }
 
     pub(crate) fn load_in_root(sessions_root: &Path) -> io::Result<Self> {
@@ -730,7 +739,7 @@ pub fn local_summaries_for_cwd_sync(
     cwd: &str,
     selection: RecentSessionSelection,
 ) -> io::Result<Vec<Summary>> {
-    local_summaries_for_cwd_sync_in_root(cwd, selection, &grok_home().join("sessions"))
+    local_summaries_for_cwd_sync_in_root(cwd, selection, &sessions_root())
 }
 
 fn local_summaries_for_cwd_sync_in_root(
@@ -761,7 +770,7 @@ pub fn resumed_session_sandbox_profile(
     session_id: Option<&str>,
     cwd: Option<&str>,
 ) -> Option<String> {
-    resumed_session_sandbox_profile_in_root(session_id, cwd, &grok_home().join("sessions"))
+    resumed_session_sandbox_profile_in_root(session_id, cwd, &sessions_root())
 }
 
 /// Resolve the saved profile for the same typed most-recent view used at startup.
@@ -771,7 +780,7 @@ pub fn resolve_recent_session_sandbox_profile(
 ) -> Option<String> {
     most_recent_local_summary_for_cwd_in_view(
         cwd?,
-        &storage_view(&grok_home().join("sessions")).ok()?,
+        &storage_view(&sessions_root()).ok()?,
         read_summary_from_dir,
         selection,
     )
@@ -810,7 +819,7 @@ fn resumed_session_sandbox_profile_in_root(
 /// Owner-only and durable session dir for writers that bypass `init_session` (chat-kind, pre-init fork stamp).
 /// A later occupied `init_session` will not re-sync the encoded-cwd direntry.
 pub(crate) fn ensure_owner_only_session_dir(info: &Info) -> std::io::Result<PathBuf> {
-    ensure_owner_only_session_dir_in(&grok_home(), info)
+    ensure_owner_only_session_dir_in(&session_store_home(), info)
 }
 
 /// Inner implementation with an injectable grok home for tests.
@@ -856,7 +865,7 @@ fn session_dir_in(grok_home: &Path, info: &Info) -> PathBuf {
 /// Creates the prompts subdirectory if it doesn't exist.
 /// Path format: `{session_dir}/prompts/prompt_{prompt_index}.txt`
 pub(crate) fn get_prompt_file_path(info: &Info, prompt_index: usize) -> PathBuf {
-    get_prompt_file_path_in(&grok_home(), info, prompt_index)
+    get_prompt_file_path_in(&session_store_home(), info, prompt_index)
 }
 
 /// Inner implementation with an injectable grok home for tests.
@@ -2538,7 +2547,7 @@ pub(crate) async fn new(
         search_index,
         session_kind,
     } = deps;
-    let root_dir = grok_home();
+    let root_dir = session_store_home();
     let storage: Box<dyn StorageAdapter> = Box::new(JsonlStorageAdapter::with_root(root_dir));
 
     let mut summary = storage.init_session(info, model_id.clone()).await?;
@@ -2727,7 +2736,7 @@ pub(crate) async fn load_light(
         search_index,
         session_kind: _,
     } = deps;
-    let root_dir = grok_home();
+    let root_dir = session_store_home();
     let storage: Box<dyn StorageAdapter> =
         Box::new(JsonlStorageAdapter::with_root(root_dir.clone()));
 
@@ -2807,7 +2816,7 @@ pub(crate) async fn load_light(
 /// List session summaries, optionally filtered by cwd (absolute path string).
 /// Returns summaries sorted by `last_active_at` (else `updated_at`) descending.
 pub async fn list_summaries(cwd: Option<&str>) -> io::Result<Vec<Summary>> {
-    let root_dir = crate::util::grok_home::grok_home();
+    let root_dir = session_store_home();
     let storage: Box<dyn StorageAdapter> = Box::new(JsonlStorageAdapter::with_root(root_dir));
     storage.list_sessions(cwd).await
 }
@@ -2904,11 +2913,7 @@ pub async fn delete_session_history(
 
     // Also evict when no workspace was named: that row outlives the directory and nothing else prunes it
     if local_removed || cwd.is_none() {
-        crate::session::storage::search::evict_session(
-            &crate::util::grok_home::grok_home(),
-            session_id,
-        )
-        .await;
+        crate::session::storage::search::evict_session(&session_store_home(), session_id).await;
     }
     // The eviction above is a point in time
     // Queue the indexer too so an upsert already under way, which would otherwise write the row back, is followed by a re-read that finds nothing
@@ -2955,7 +2960,7 @@ mod worktree_stamp_tests;
 /// List the `limit` most recently modified session summaries across all workspaces.
 /// Uses stat-based mtime sorting to avoid reading every summary file on disk; final order uses `last_active_at` else `updated_at`.
 pub async fn list_recent_summaries(limit: usize) -> io::Result<Vec<Summary>> {
-    let root_dir = crate::util::grok_home::grok_home();
+    let root_dir = session_store_home();
     let storage = JsonlStorageAdapter::with_root(root_dir);
     storage.list_sessions_recent(limit).await
 }
@@ -2966,9 +2971,9 @@ static CLEANUP_SESSIONS_ONCE: std::sync::Once = std::sync::Once::new();
 
 const DEFAULT_CLEANUP_TTL_DAYS: u32 = 30;
 
-/// Walk `~/.grok/sessions/` and delete files with mtime older than `ttl_days`.
-/// Removes empty session directories after file cleanup.
-/// Skips `skip_session_dir` if provided (current session).
+/// Walk the session-state `sessions/` directory and delete files with mtime
+/// older than `ttl_days`. Removes empty session directories after file
+/// cleanup. Skips `skip_session_dir` if provided (current session).
 ///
 /// This is a **synchronous** function intended to be called via `tokio::task::spawn_blocking`.
 /// It then runs on the thread pool and never competes with the agent's single-threaded `LocalSet`.
@@ -2976,7 +2981,7 @@ const DEFAULT_CLEANUP_TTL_DAYS: u32 = 30;
 pub(crate) fn cleanup_stale_sessions(skip_session_dir: Option<&Path>) {
     CLEANUP_SESSIONS_ONCE.call_once(|| {
         let ttl_days = resolve_cleanup_ttl_days();
-        let sessions_root = grok_home().join("sessions");
+        let sessions_root = sessions_root();
 
         tracing::info!(
             target: "xai_grok_shell::session::persistence",

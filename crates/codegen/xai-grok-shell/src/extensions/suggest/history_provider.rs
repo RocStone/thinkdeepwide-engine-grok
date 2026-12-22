@@ -135,7 +135,7 @@ async fn get_or_refresh_cross_cwd_cache() -> Arc<CrossCwdCache> {
 }
 
 fn scan_cross_cwd_prompts() -> Vec<String> {
-    let sessions_dir = crate::util::grok_home::grok_home().join("sessions");
+    let sessions_dir = crate::util::grok_home::sessions_root();
     let entries = match std::fs::read_dir(&sessions_dir) {
         Ok(e) => e,
         Err(_) => return Vec::new(),

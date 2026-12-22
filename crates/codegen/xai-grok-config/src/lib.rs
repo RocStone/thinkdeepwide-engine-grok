@@ -74,7 +74,7 @@ pub use paths::{
     decode_cwd_from_dirname, default_grok_home, encode_cwd_dirname, ensure_sessions_cwd_dir,
     ensure_sessions_cwd_dir_in, grok_application, grok_application_in, grok_home,
     resolve_session_state_home, session_state_home, sessions_cwd_dir, sessions_cwd_dir_in,
-    set_dir_owner_only, system_config_dir, user_grok_home,
+    sessions_root, set_dir_owner_only, system_config_dir, user_grok_home,
 };
 pub use validation::{
     RequirementsError, RequirementsLayer, RequirementsSource, load_merged_requirements,

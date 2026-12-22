@@ -129,6 +129,12 @@ pub fn session_state_home() -> PathBuf {
         .clone()
 }
 
+/// `{session_state_home}/sessions`. Official grok keeps this under `GROK_HOME`
+/// when `GROK_SESSION_STATE_HOME` is unset.
+pub fn sessions_root() -> PathBuf {
+    session_state_home().join("sessions")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +202,10 @@ mod tests {
             std::env::set_var("GROK_SESSION_STATE_HOME", isolated.path());
         }
         assert_eq!(resolve_session_state_home(), isolated.path());
+        assert_eq!(
+            resolve_session_state_home().join("sessions"),
+            isolated.path().join("sessions")
+        );
         match previous_session {
             Some(value) => unsafe { std::env::set_var("GROK_SESSION_STATE_HOME", value) },
             None => unsafe { std::env::remove_var("GROK_SESSION_STATE_HOME") },

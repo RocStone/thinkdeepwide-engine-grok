@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 pub use xai_dirs::{
-    default_grok_home, grok_home, resolve_session_state_home, session_state_home, user_grok_home,
+    default_grok_home, grok_home, resolve_session_state_home, session_state_home, sessions_root,
+    user_grok_home,
 };
 
 #[cfg(target_os = "macos")]
@@ -131,24 +132,26 @@ pub fn create_dir_all_owner_only(dir: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Build the CWD-level session directory path: `grok_home()/sessions/{encode_cwd_dirname(cwd)}`.
+/// Build the CWD-level session directory path: `session_state_home()/sessions/{encode_cwd_dirname(cwd)}`.
 /// Does **not** create the directory on disk; use [`ensure_sessions_cwd_dir`] when the directory must exist.
 pub fn sessions_cwd_dir(cwd: &str) -> PathBuf {
-    sessions_cwd_dir_in(&grok_home(), cwd)
+    sessions_cwd_dir_in(&session_state_home(), cwd)
 }
 
-/// [`sessions_cwd_dir`] with an injectable grok home, the single source of truth for the `sessions/<encoded-cwd>` path shape.
-pub fn sessions_cwd_dir_in(grok_home: &std::path::Path, cwd: &str) -> PathBuf {
-    grok_home.join("sessions").join(encode_cwd_dirname(cwd))
+/// [`sessions_cwd_dir`] with an injectable session-state home, the single source of truth for the `sessions/<encoded-cwd>` path shape.
+pub fn sessions_cwd_dir_in(session_state_home: &std::path::Path, cwd: &str) -> PathBuf {
+    session_state_home
+        .join("sessions")
+        .join(encode_cwd_dirname(cwd))
 }
 
 /// Create the CWD-level session directory and write a `.cwd` metadata file when hash-based encoding is used (long paths).
 /// For short paths the `.cwd` file is not written because the directory name itself is reversible via URL-decoding.
 pub fn ensure_sessions_cwd_dir(cwd: &str) -> std::io::Result<PathBuf> {
-    ensure_sessions_cwd_dir_in(&grok_home(), cwd)
+    ensure_sessions_cwd_dir_in(&session_state_home(), cwd)
 }
 
-/// [`ensure_sessions_cwd_dir`] with an injectable grok home.
+/// [`ensure_sessions_cwd_dir`] with an injectable session-state home.
 pub fn ensure_sessions_cwd_dir_in(
     grok_home: &std::path::Path,
     cwd: &str,
@@ -319,6 +322,18 @@ mod tests {
     }
 
     #[test]
+    fn sessions_cwd_dir_in_stays_under_the_injected_session_state_home() {
+        let home = TempDir::new().unwrap();
+        let dir = sessions_cwd_dir_in(home.path(), "/some/project");
+        assert_eq!(
+            dir,
+            home.path()
+                .join("sessions")
+                .join(encode_cwd_dirname("/some/project"))
+        );
+    }
+
+    #[test]
     #[cfg(unix)]
     fn ensure_sessions_cwd_dir_creates_owner_only_dir_and_root() {
         let home = TempDir::new().unwrap();
@@ -358,6 +373,18 @@ mod tests {
         let dir = ensure_sessions_cwd_dir_in(home.path(), &long_cwd).unwrap();
         assert_eq!(unix_mode(&dir), 0o700);
         assert_eq!(std::fs::read_to_string(dir.join(".cwd")).unwrap(), long_cwd);
+    }
+
+    #[test]
+    fn sessions_cwd_dir_in_stays_under_the_injected_session_state_home() {
+        let home = TempDir::new().unwrap();
+        let dir = sessions_cwd_dir_in(home.path(), "/some/project");
+        assert_eq!(
+            dir,
+            home.path()
+                .join("sessions")
+                .join(encode_cwd_dirname("/some/project"))
+        );
     }
 
     #[test]

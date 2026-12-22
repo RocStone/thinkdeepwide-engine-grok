@@ -1755,3 +1755,144 @@ fn capped_line_reader_discards_overlong_lines_without_shifting_indexes() {
         vec![(0, b"aa".to_vec()), (1, b"bb".to_vec())]
     );
 }
+
+#[tokio::test]
+async fn reference_backed_fork_keeps_same_cwd_and_does_not_copy_ancestor_bytes() {
+    let temp_dir = TempDir::new().unwrap();
+    let adapter = JsonlStorageAdapter::with_root(temp_dir.path().to_path_buf());
+    let cwd = "/shared/workspace".to_string();
+    let source_info = Info {
+        id: acp::SessionId::new("root-session"),
+        cwd: cwd.clone(),
+    };
+    adapter
+        .init_session(&source_info, default_model_id())
+        .await
+        .unwrap();
+    for (index, text) in ["root-a", "root-b", "root-c"].into_iter().enumerate() {
+        adapter
+            .append_chat_message(&source_info, &chat_user(text, index))
+            .await
+            .unwrap();
+    }
+
+    let child_info = Info {
+        id: acp::SessionId::new("child-session"),
+        cwd: cwd.clone(),
+    };
+    let result = adapter
+        .copy_session_data(
+            &source_info,
+            &child_info,
+            CopySessionOptions {
+                parent_session_id: Some("root-session".to_string()),
+                target_prompt_index: Some(1),
+                reference_backed: true,
+                copy_compaction_segments: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(result.chat_messages_copied, 0);
+    assert_eq!(result.updates_copied, 0);
+    let child_raw = std::fs::read_to_string(adapter.chat_file(&child_info)).unwrap();
+    assert!(
+        child_raw.trim().is_empty(),
+        "child chat file must not contain ancestor prompts"
+    );
+    assert!(
+        !child_raw.contains("root-a"),
+        "ancestor prompt leaked into child file"
+    );
+
+    let loaded = adapter.load_session(&child_info).await.unwrap();
+    assert_eq!(loaded.summary.info.cwd, cwd);
+    assert_eq!(
+        loaded.summary.cache_session_id.as_deref(),
+        Some("root-session")
+    );
+    let base = loaded.summary.history_base.expect("history_base");
+    assert_eq!(base.session_id, "root-session");
+    assert_eq!(base.source_cwd, cwd);
+    assert_eq!(base.inclusive_prompt_index, Some(1));
+    let texts: Vec<_> = loaded
+        .chat_history
+        .iter()
+        .map(|item| item.text_content())
+        .collect();
+    assert_eq!(texts, vec!["root-a", "root-b"]);
+    assert!(!texts.iter().any(|text| text == "root-c"));
+}
+
+#[tokio::test]
+async fn reference_backed_nested_fork_walks_lineage_without_copying() {
+    let temp_dir = TempDir::new().unwrap();
+    let adapter = JsonlStorageAdapter::with_root(temp_dir.path().to_path_buf());
+    let cwd = "/shared/workspace".to_string();
+    let root = Info {
+        id: acp::SessionId::new("root-session"),
+        cwd: cwd.clone(),
+    };
+    adapter
+        .init_session(&root, default_model_id())
+        .await
+        .unwrap();
+    adapter
+        .append_chat_message(&root, &chat_user("root", 0))
+        .await
+        .unwrap();
+
+    let mid = Info {
+        id: acp::SessionId::new("mid-session"),
+        cwd: cwd.clone(),
+    };
+    adapter
+        .copy_session_data(
+            &root,
+            &mid,
+            CopySessionOptions {
+                parent_session_id: Some("root-session".to_string()),
+                reference_backed: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    adapter
+        .append_chat_message(&mid, &chat_user("mid", 1))
+        .await
+        .unwrap();
+
+    let leaf = Info {
+        id: acp::SessionId::new("leaf-session"),
+        cwd: cwd.clone(),
+    };
+    adapter
+        .copy_session_data(
+            &mid,
+            &leaf,
+            CopySessionOptions {
+                parent_session_id: Some("mid-session".to_string()),
+                reference_backed: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let leaf_raw = std::fs::read_to_string(adapter.chat_file(&leaf)).unwrap();
+    assert!(leaf_raw.trim().is_empty());
+    let loaded = adapter.load_session(&leaf).await.unwrap();
+    assert_eq!(
+        loaded.summary.cache_session_id.as_deref(),
+        Some("root-session")
+    );
+    let texts: Vec<_> = loaded
+        .chat_history
+        .iter()
+        .map(|item| item.text_content())
+        .collect();
+    assert_eq!(texts, vec!["root", "mid"]);
+}

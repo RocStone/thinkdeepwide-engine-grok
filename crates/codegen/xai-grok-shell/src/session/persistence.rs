@@ -883,6 +883,19 @@ pub struct PendingCwdSwitchReminder {
     pub destination_project_instructions: Option<String>,
 }
 
+/// Pointer from a ChatTree child session to the exact ancestor prefix it
+/// must reconstruct. The child file keeps only its own suffix.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryBase {
+    pub session_id: String,
+    pub source_cwd: String,
+    /// Inclusive prompt index on the ancestor's projected conversation.
+    /// `None` means the whole ancestor projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inclusive_prompt_index: Option<usize>,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Summary {
     pub info: Info,
@@ -908,6 +921,15 @@ pub struct Summary {
     /// Parent session ID if this session was forked from another session
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
+    /// Reference-backed ChatTree fork: the child stores only its suffix and
+    /// reconstructs the ancestor prefix from this cutoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_base: Option<HistoryBase>,
+    /// Cache-routing identity shared by eligible forks of one Logical Tree.
+    /// Distinct from the ACP / Execution session id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_session_id: Option<String>,
+    /// Timestamp when this session was forked (only set for forked sessions)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_at: Option<DateTime<Utc>>,
     /// Collection ID for telemetry trace uploads (one per session)
@@ -1042,6 +1064,8 @@ impl Summary {
             num_chat_messages: 0,
             current_model_id: model_id,
             parent_session_id: None,
+            history_base: None,
+            cache_session_id: None,
             forked_at: None,
             collection_id: None,
             next_trace_turn: 0,

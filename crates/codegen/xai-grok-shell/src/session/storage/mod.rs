@@ -892,6 +892,12 @@ pub struct CopySessionOptions {
     /// The original workspace directory this worktree session was spawned from.
     /// Propagated to the forked session's `Summary::source_workspace_dir`.
     pub source_workspace_dir: Option<String>,
+    /// ChatTree mode: child stores a `history_base` pointer instead of copying
+    /// ancestor chat/updates bytes.
+    pub reference_backed: bool,
+    /// Cache-routing identity inherited by the child. When unset, a
+    /// reference-backed fork uses the source's cache id or source session id.
+    pub cache_session_id: Option<String>,
 }
 
 impl Default for CopySessionOptions {
@@ -916,6 +922,8 @@ impl Default for CopySessionOptions {
             inherited_prefix_len: None,
             strip_reasoning: false,
             source_workspace_dir: None,
+            reference_backed: false,
+            cache_session_id: None,
         }
     }
 }

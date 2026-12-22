@@ -1232,6 +1232,17 @@ impl SessionActor {
     fn session_id_string(&self) -> String {
         self.session_info.id.0.to_string()
     }
+
+    pub(crate) fn cache_routing_session_id(&self) -> String {
+        let summary_path = crate::session::persistence::session_dir(&self.session_info)
+            .join(crate::session::storage::SUMMARY_FILE);
+        std::fs::read(&summary_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<crate::session::persistence::Summary>(&bytes).ok())
+            .and_then(|summary| summary.cache_session_id)
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| self.session_id_string())
+    }
     /// Send a before-turn hook via the local workspace channel.
     /// Fire-and-forget; failures are logged but do not interrupt the turn.
     async fn send_before_turn_event(

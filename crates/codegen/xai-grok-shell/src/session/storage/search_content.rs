@@ -329,6 +329,8 @@ pub(super) fn test_summary(
         num_chat_messages: 0,
         current_model_id: acp::ModelId::new("test"),
         parent_session_id: None,
+        history_base: None,
+        cache_session_id: None,
         forked_at: None,
         collection_id: None,
         next_trace_turn: 0,

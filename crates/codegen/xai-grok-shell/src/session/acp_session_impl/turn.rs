@@ -2606,7 +2606,11 @@ impl SessionActor {
                 })),
             );
             let mut request = request;
-            request.x_grok_session_id = Some(self.session_info.id.to_string());
+            let cache_session_id = self.cache_routing_session_id();
+            request.x_grok_session_id = Some(cache_session_id.clone());
+            if request.prompt_cache_key.is_none() {
+                request.prompt_cache_key = Some(cache_session_id);
+            }
             request.x_grok_turn_idx =
                 Some(self.chat_state_handle.get_prompt_index().await.to_string());
             request.x_grok_agent_id = Some(xai_grok_telemetry::id::agent_id());

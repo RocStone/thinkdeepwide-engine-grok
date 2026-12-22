@@ -101,6 +101,34 @@ pub fn user_grok_home() -> Option<PathBuf> {
     resolve_grok_home().is_some().then(grok_home)
 }
 
+/// Session files, locks, and rollouts. Prefers `$GROK_SESSION_STATE_HOME`
+/// so a product Host can isolate ChatTree sessions from the official `grok` CLI.
+/// Authentication and config stay on [`grok_home`].
+pub fn resolve_session_state_home() -> PathBuf {
+    std::env::var_os("GROK_SESSION_STATE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(grok_home)
+}
+
+/// Cached [`resolve_session_state_home`], created if missing.
+pub fn session_state_home() -> PathBuf {
+    static SESSION_STATE_HOME: OnceLock<PathBuf> = OnceLock::new();
+    SESSION_STATE_HOME
+        .get_or_init(|| {
+            let home = resolve_session_state_home();
+            if let Err(err) = std::fs::create_dir_all(&home) {
+                tracing::warn!(
+                    path = %home.display(),
+                    %err,
+                    "failed to create grok session state home"
+                );
+            }
+            home
+        })
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +186,19 @@ mod tests {
             resolve_grok_home_from(/* grok_home_env */ None, /* os_home */ None),
             None
         );
+    }
+
+    #[test]
+    fn session_state_home_env_is_independent_of_grok_home() {
+        let previous_session = std::env::var_os("GROK_SESSION_STATE_HOME");
+        let isolated = tempfile::tempdir().unwrap();
+        unsafe {
+            std::env::set_var("GROK_SESSION_STATE_HOME", isolated.path());
+        }
+        assert_eq!(resolve_session_state_home(), isolated.path());
+        match previous_session {
+            Some(value) => unsafe { std::env::set_var("GROK_SESSION_STATE_HOME", value) },
+            None => unsafe { std::env::remove_var("GROK_SESSION_STATE_HOME") },
+        }
     }
 }

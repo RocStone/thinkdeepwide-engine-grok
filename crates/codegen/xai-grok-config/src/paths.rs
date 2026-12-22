@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-pub use xai_dirs::{default_grok_home, grok_home, user_grok_home};
+pub use xai_dirs::{
+    default_grok_home, grok_home, resolve_session_state_home, session_state_home, user_grok_home,
+};
 
 #[cfg(target_os = "macos")]
 const CLAUDE_MANAGED_SETTINGS_PATH: &str =

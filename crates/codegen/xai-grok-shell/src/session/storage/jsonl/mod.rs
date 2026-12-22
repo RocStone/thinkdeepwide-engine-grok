@@ -78,7 +78,7 @@ impl Default for JsonlStorageAdapter {
 impl JsonlStorageAdapter {
     pub fn new() -> Self {
         Self {
-            dir_mode: SessionDirMode::FromRoot(crate::util::grok_home::grok_home()),
+            dir_mode: SessionDirMode::FromRoot(crate::util::grok_home::session_state_home()),
             #[cfg(test)]
             update_append_probe: None,
             #[cfg(test)]
@@ -950,6 +950,48 @@ impl JsonlStorageAdapter {
         }
         Ok(restored)
     }
+    /// Reconstruct model-visible chat history, walking `history_base` when
+    /// this session is a reference-backed ChatTree fork.
+    pub(crate) fn resolve_chat_history_for_session_sync(
+        &self,
+        info: &Info,
+    ) -> io::Result<Vec<ConversationItem>> {
+        self.resolve_chat_history_for_session_inner(info, &mut Vec::new())
+    }
+
+    fn resolve_chat_history_for_session_inner(
+        &self,
+        info: &Info,
+        stack: &mut Vec<String>,
+    ) -> io::Result<Vec<ConversationItem>> {
+        let session_id = info.id.to_string();
+        if stack.iter().any(|id| id == &session_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("history_base cycle at session {session_id}"),
+            ));
+        }
+        stack.push(session_id);
+        let summary = self.read_summary_sync(info)?;
+        let local = self.read_chat_history_sync(self.chat_file(info), summary.chat_format_version)?;
+        let Some(base) = summary.history_base.as_ref() else {
+            stack.pop();
+            return Ok(local);
+        };
+        let ancestor = Info {
+            id: acp::SessionId::new(base.session_id.clone()),
+            cwd: base.source_cwd.clone(),
+        };
+        let mut prefix = self.resolve_chat_history_for_session_inner(&ancestor, stack)?;
+        if let Some(target_idx) = base.inclusive_prompt_index {
+            let keep = crate::sampling::conversation_truncate_for_prompt(&prefix, target_idx + 1);
+            prefix.truncate(keep);
+        }
+        prefix.extend(local);
+        stack.pop();
+        Ok(prefix)
+    }
+
     /// Read chat history from JSONL file, handling both legacy ChatRequestMessage format (version 0) and new ConversationItem format (version >= 1).
     ///
     /// Uses line-by-line format detection with fallback to handle mixed-format files that occur when continuing an old session with a newer binary.
@@ -1529,9 +1571,8 @@ impl StorageAdapter for JsonlStorageAdapter {
     }
     async fn load_session(&self, info: &Info) -> io::Result<PersistedData> {
         let summary = self.read_summary_sync(info)?;
-        let chat_file = self.chat_file(info);
         self.ensure_chat_history(info, summary.chat_format_version)?;
-        let chat_history = self.read_chat_history_sync(chat_file, summary.chat_format_version)?;
+        let chat_history = self.resolve_chat_history_for_session_sync(info)?;
         let updates = self.read_updates_jsonl(self.updates_file(info))?;
         let plan_state = self.read_optional_json_sync::<TodoState>(&self.plan_file(info))?;
         let plan_mode_state = self
@@ -1584,9 +1625,8 @@ impl StorageAdapter for JsonlStorageAdapter {
     ) -> io::Result<super::PersistedDataLight> {
         tracing::info!("Loading session data (without updates) from JSONL");
         let summary = self.read_summary_sync(info)?;
-        let chat_file = self.chat_file(info);
         self.ensure_chat_history(info, summary.chat_format_version)?;
-        let chat_history = self.read_chat_history_sync(chat_file, summary.chat_format_version)?;
+        let chat_history = self.resolve_chat_history_for_session_sync(info)?;
         let plan_state = self.read_optional_json_sync::<TodoState>(&self.plan_file(info))?;
         let plan_mode_state = self
             .read_optional_json_sync::<crate::session::plan_mode::PlanModeSnapshot>(

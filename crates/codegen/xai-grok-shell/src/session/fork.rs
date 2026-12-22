@@ -6,7 +6,6 @@ const FORK_LOG: &str = "xai_fork";
 use crate::session::export::ExportedMetadata;
 use crate::session::info::Info;
 use crate::session::storage::{CopySessionOptions, JsonlStorageAdapter};
-use crate::util::grok_home::grok_home;
 use agent_client_protocol as acp;
 use std::io;
 
@@ -59,7 +58,7 @@ pub async fn fork_session(
 ) -> io::Result<ForkSessionResponse> {
     let t0 = std::time::Instant::now();
 
-    let root_dir = grok_home();
+    let root_dir = crate::util::grok_home::session_state_home();
     let storage = JsonlStorageAdapter::with_root(root_dir.clone());
 
     // Build source and target Info
@@ -81,15 +80,18 @@ pub async fn fork_session(
     // Copy session data with parent tracking.
     // Runs on the blocking thread pool so concurrent fork copies can execute truly in parallel
     // On a LocalSet, async copy_session_data serializes because the sync disk I/O blocks the single-threaded runtime
+    let inherit_fork_session_id =
+        std::env::var_os("GROK_CHAT_TREE_INHERIT_FORK_SESSION_ID").is_some();
     let options = CopySessionOptions {
         parent_session_id: Some(request.source_session_id.clone()),
         new_model_id: request.new_model_id.clone(),
         target_prompt_index: request.target_prompt_index,
         session_kind: request.session_kind.clone(),
         source_workspace_dir: request.source_workspace_dir.clone(),
-        // Carry the parent's compaction segment archive into the fork so the child retains pre-compaction history
-        // The live summary is already copied via chat_history.jsonl
-        copy_compaction_segments: true,
+        // Carry the parent's compaction segment archive into a Legacy copy.
+        // ChatTree reference-backed forks keep those bytes on the ancestor.
+        copy_compaction_segments: !inherit_fork_session_id,
+        reference_backed: inherit_fork_session_id,
         ..Default::default()
     };
 

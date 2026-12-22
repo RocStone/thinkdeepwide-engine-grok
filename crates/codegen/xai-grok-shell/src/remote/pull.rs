@@ -150,6 +150,8 @@ pub(crate) mod hydrate {
             num_chat_messages,
             current_model_id: model_id,
             parent_session_id,
+            history_base: None,
+            cache_session_id: None,
             forked_at: None,
             collection_id: None,
             next_trace_turn: 0,

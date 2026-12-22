@@ -283,8 +283,11 @@ impl JsonlStorageAdapter {
         let source_summary = self.read_summary_sync(source_info)?;
         let chat_format_version = source_summary.chat_format_version;
 
-        let mut chat_to_copy: Vec<ConversationItem> =
-            self.read_chat_history_sync(self.chat_file(source_info), chat_format_version)?;
+        let mut chat_to_copy: Vec<ConversationItem> = if options.reference_backed {
+            self.resolve_chat_history_for_session_sync(source_info)?
+        } else {
+            self.read_chat_history_sync(self.chat_file(source_info), chat_format_version)?
+        };
 
         if let Some(target_idx) = options.target_prompt_index {
             // +1: the cut keeps the target prompt inclusive.
@@ -311,7 +314,7 @@ impl JsonlStorageAdapter {
         }
 
         // The child inherits everything below this boundary; compaction preserves it
-        let inherited_prefix_len = if options.fork_filter {
+        let inherited_prefix_len = if options.fork_filter || options.reference_backed {
             Some(chat_to_copy.len())
         } else {
             options.inherited_prefix_len
@@ -327,7 +330,7 @@ impl JsonlStorageAdapter {
             chat_to_copy = xai_chat_state::compaction_utils::strip_reasoning_blocks(chat_to_copy);
         }
 
-        let num_chat_messages = chat_to_copy.len();
+        let projected_chat_len = chat_to_copy.len();
         let cwd_switch_bookkeeping_generation = chat_to_copy
             .iter()
             .filter_map(ConversationItem::working_directory_switch_generation)
@@ -335,7 +338,9 @@ impl JsonlStorageAdapter {
             .unwrap_or(0);
 
         // Release chat history before the (typically much larger) updates copy.
-        {
+        if options.reference_backed {
+            std::fs::write(self.chat_file(target_info), b"")?;
+        } else {
             let mut writer = BufWriter::new(std::fs::File::create(self.chat_file(target_info))?);
             for item in &chat_to_copy {
                 serde_json::to_writer(&mut writer, item).map_err(invalid_data)?;
@@ -346,7 +351,8 @@ impl JsonlStorageAdapter {
         drop(chat_to_copy);
 
         // A fork_filter copy (subagent context bootstrap) starts the child with an empty replay transcript, so the source updates are never read
-        let copied_updates = if options.fork_filter {
+        // Reference-backed ChatTree forks also keep updates local-only.
+        let copied_updates = if options.fork_filter || options.reference_backed {
             std::fs::write(self.updates_file(target_info), b"")?;
             CopiedUpdates::default()
         } else {
@@ -366,7 +372,11 @@ impl JsonlStorageAdapter {
             &options,
             ForkCounters {
                 num_messages,
-                num_chat_messages,
+                num_chat_messages: if options.reference_backed {
+                    0
+                } else {
+                    projected_chat_len
+                },
                 cwd_switch_bookkeeping_generation,
                 inherited_prefix_len,
             },
@@ -487,7 +497,11 @@ impl JsonlStorageAdapter {
         )?;
 
         Ok(CopySessionResult {
-            chat_messages_copied: num_chat_messages,
+            chat_messages_copied: if options.reference_backed {
+                0
+            } else {
+                projected_chat_len
+            },
             updates_copied: num_messages,
             plan_state_copied: plan_copied,
             plan_mode_state_copied,
@@ -535,6 +549,19 @@ fn fork_summary(
             .map(acp::ModelId::new)
             .unwrap_or(source.current_model_id),
         parent_session_id: options.parent_session_id.clone(),
+        history_base: options.reference_backed.then(|| {
+            crate::session::persistence::HistoryBase {
+                session_id: source.info.id.to_string(),
+                source_cwd: source.info.cwd.clone(),
+                inclusive_prompt_index: options.target_prompt_index,
+            }
+        }),
+        cache_session_id: options.cache_session_id.clone().or_else(|| {
+            source
+                .cache_session_id
+                .clone()
+                .or_else(|| options.reference_backed.then(|| source.info.id.to_string()))
+        }),
         forked_at: Some(chrono::Utc::now()),
         collection_id: None,
         next_trace_turn: 0,

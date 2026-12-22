@@ -1194,6 +1194,8 @@ fn write_test_summary(
         num_chat_messages: 1,
         current_model_id: default_model_id(),
         parent_session_id: None,
+        history_base: None,
+        cache_session_id: None,
         forked_at: None,
         collection_id: None,
         next_trace_turn: 0,

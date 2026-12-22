@@ -1,3 +1,14 @@
+> **Open-source fork notice (`thinkdeepwide-engine-grok`)**
+>
+> This repository is an open-source modified fork of [`xai-org/grok-build`](https://github.com/xai-org/grok-build) (base commit `72a61251fcffb464bcc687aeb5a998e5a98ec0c9`, v1.0.16), maintained for [`ThinkDeepWide`](https://github.com/RocStone/ThinkDeepWide).
+>
+> Summary of modifications relative to upstream:
+> - Isolated session, usage, sandbox, and permission state under `GROK_SESSION_STATE_HOME` while keeping auth and config under the standard Grok home.
+> - Added reference-backed same-`cwd` forks with `history_base` storage and optional root cache session ID inheritance (`GROK_CHAT_TREE_INHERIT_FORK_SESSION_ID`).
+> - Preserved reference-backed history across snapshots and crash-recoverable rebase journaling.
+>
+> All upstream Apache-2.0 licensing and notices (`LICENSE`, `THIRD-PARTY-NOTICES`, and `third_party/`) are preserved unmodified. `Cargo.toml` and `Cargo.lock` match the upstream base commit verbatim.
+
 <div align="center">
 
 <h1>
